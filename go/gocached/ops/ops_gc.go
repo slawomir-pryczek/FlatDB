@@ -54,7 +54,14 @@ func runHashGCPartial(kvstore_num int) (int, int) {
 	gc_collected := 0
 	for k, v := range kvs.key_map_old {
 
-		if v.Expires >= now {
+		// Drop expired entries. For long-TTL entries also verify the chunk is still alive,
+		// so stale refs (deleted / overwritten keys) can't outlive a CAS wraparound
+		keep := v.Expires >= now
+		if keep && v.Expires-now > 600 {
+			keep = v.Exists()
+		}
+
+		if keep {
 			truncated_map[k] = v
 			gc_kept++
 
