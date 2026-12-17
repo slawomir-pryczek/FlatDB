@@ -337,7 +337,10 @@ func (this *slab) DeleteLiveChunk(chunk_id uint16, cas uint32) bool {
 	_read_lck := binary.LittleEndian.Uint32(_tmp)
 	if _read_lck > 0 {
 		memory[CHUNK_POS_STATE] = STATE_SCHEDULED_FOR_DELETION
+
 		binary.LittleEndian.PutUint32(memory[CHUNK_POS_EXPIRES:CHUNK_POS_EXPIRES+4], uint32(1))
+		this.elxGCReportExpire(chunk_id, uint32(common.TSNow()))
+
 		this.stat_op_delete_postponed++
 		this.mu.Unlock()
 		return true

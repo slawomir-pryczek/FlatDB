@@ -99,7 +99,7 @@ func OpExists(key string) bool {
 	kvs := kvstores[kvs_num]
 	item := getStoredItemUnsafe(kvs, key, false)
 
-	exists := item.Exists()
+	exists := item != nil && item.Exists()
 	kvstores[kvs_num].mu.RUnlock()
 
 	return exists

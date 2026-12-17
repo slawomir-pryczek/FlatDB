@@ -427,23 +427,33 @@ func (this *StoredItem) Increment(by int64, expires uint32) (*StoredItem, []byte
 
 	slab_class := getSlabClass(int(this.slab_class_no))
 	slab_class.mu.RLock()
+	if int(this.slab_no) >= len(slab_class.slabs) { // hashmap could have reference to removed item and that item could reside in slab which also got removed
+		slab_class.mu.RUnlock()
+		return nil, nil
+	}
 	slab := slab_class.slabs[this.slab_no]
 	slab_class.mu.RUnlock()
 
-	if value, new_data, new_cas := slab.Increment(this.chunk_no, this.CAS, by, expires); value != nil {
-
-		// new data was allocated, we need to store it
-		if new_data != nil {
-			slab.DeleteLiveChunk(this.chunk_no, this.CAS)
-			return Store(new_data, expires), value
-		}
-
-		this.CAS = new_cas
-		this.Expires = expires
-		return this, value
+	value, new_data, new_cas := slab.Increment(this.chunk_no, this.CAS, by, expires)
+	if value == nil {
+		return nil, nil
 	}
 
-	return nil, nil
+	// length changed or chunk is being read: store first, delete the old copy only on success
+	// if we can't store the new value - we keep the old one
+	if new_data != nil {
+		stored := Store(new_data, expires)
+		if stored == nil {
+			return nil, nil
+		}
+		slab.DeleteLiveChunk(this.chunk_no, this.CAS)
+		return stored, value
+	}
+
+	// data updated in place, store new cas and expiration time
+	this.CAS = new_cas
+	this.Expires = expires
+	return this, value
 }
 
 func (this *StoredItem) InSlabBetween(slab_class_no uint8, min, max uint16) bool {
