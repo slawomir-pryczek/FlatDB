@@ -123,8 +123,9 @@ func runStress(t *testing.T, mode stressMode) {
 	if testing.Short() {
 		t.Skip("stress test, skipped with -short")
 	}
-
-	ops.OpFlush(false) // remove items from other tests
+	if newInstance(t) {
+		return
+	}
 
 	batch := 20000
 	if v, err := strconv.Atoi(os.Getenv("STRESS_BATCH")); err == nil && v > 0 {

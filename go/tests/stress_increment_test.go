@@ -77,8 +77,9 @@ func TestStressIncrement(t *testing.T) {
 	if testing.Short() {
 		t.Skip("stress test, skipped with -short")
 	}
-
-	ops.OpFlush(false) // remove items from other tests
+	if newInstance(t) {
+		return
+	}
 
 	exp := func(ttl int) uint32 { return uint32(common.TSNow() + ttl) }
 

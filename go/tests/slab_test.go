@@ -21,6 +21,10 @@ func testExp() uint32 { return uint32(common.TSNow()) + 3600 }
 // The increment has to fail, but the old value must survive.
 func TestIncrementStoreFails(t *testing.T) {
 
+	if newInstance(t) {
+		return
+	}
+
 	item := slab.Store([]byte("99999999"), testExp()) // 8 digits, +1 moves it to the next slab class
 	if item == nil {
 		t.Fatal("cannot store")
@@ -69,6 +73,10 @@ func TestIncrementStoreFails(t *testing.T) {
 // Hashmap points to a slab that was already removed by the rebalancer
 func TestIncrementRemovedSlab(t *testing.T) {
 
+	if newInstance(t) {
+		return
+	}
+
 	item := slab.Store([]byte("5"), testExp())
 	stale := item.TestWithSlab(0xffff)
 
@@ -98,6 +106,10 @@ func TestIncrementRemovedSlab(t *testing.T) {
 // Chunk is being read: the reader must keep the old value, new value goes to a new chunk
 func TestIncrementWhileReading(t *testing.T) {
 
+	if newInstance(t) {
+		return
+	}
+
 	item := slab.Store([]byte("5"), testExp())
 	reader := item.TestOpenReader()
 	if reader == nil {
@@ -124,6 +136,10 @@ func TestIncrementWhileReading(t *testing.T) {
 // It can happen even if hash map is locked for reading: stale entry of other key can point to this chunk. Then for
 // a moment the chunk is read-locked, before we see that CAS is different.
 func TestDeleteWhileReading(t *testing.T) {
+
+	if newInstance(t) {
+		return
+	}
 
 	item := slab.Store([]byte("5"), testExp())
 	reader := item.TestOpenReader()

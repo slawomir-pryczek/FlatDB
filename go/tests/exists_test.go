@@ -10,6 +10,10 @@ import (
 // Missing key can't panic, or leave the shard locked
 func TestExistsMissingKey(t *testing.T) {
 
+	if newInstance(t) {
+		return
+	}
+
 	const key = "no-such-key"
 	func() {
 		defer func() {
