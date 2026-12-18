@@ -42,14 +42,14 @@ func AddReplica(host string, port int) {
 // replicas running
 func RemoveReplica(host string, port int) {
 
-	if replication.RemoveReplica(host, port) == 0 {
-		return
-	}
+	replicas_running := replication.RemoveReplica(host, port)
 
-	for i := 0; i < len(kvstores); i++ {
-		kvstores[i].mu.Lock()
-		kvstores[i].sync_key = nil
-		kvstores[i].mu.Unlock()
+	if replicas_running == 0 {
+		for i := 0; i < len(kvstores); i++ {
+			kvstores[i].mu.Lock()
+			kvstores[i].sync_key = nil
+			kvstores[i].mu.Unlock()
+		}
 	}
 }
 

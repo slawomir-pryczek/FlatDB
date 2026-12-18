@@ -51,15 +51,24 @@ func ProcessReplicationCall(data []byte) bool {
 	stat_bytes_received += _reclen
 	rclient_mutex.Unlock()
 
+	if _reclen < 4 {
+		rclient_mutex.Lock()
+		stat_bytes_received_error += _reclen
+		stat_receive_error_packetsize++
+		rclient_mutex.Unlock()
+		_err("Packet too short #0000")
+		return false
+	}
+
 	data_len := int(binary.LittleEndian.Uint32(data[0:4]))
-	// if compressed data is over 512MB there's something wrong, as we're sending 64k packets MAX
-	if data_len < 0 || data_len > 1024*1024*512 {
+	// if compressed data is over 16MB there's something wrong, as we're sending 64k packets MAX
+	if data_len < 0 || data_len > 1024*1024*16 {
 		_err("Packet too long #0001")
 
 		rclient_mutex.Lock()
 		stat_bytes_received_error += _reclen
 		stat_receive_error_packetsize++
-		rclient_mutex.Lock()
+		rclient_mutex.Unlock()
 		return false
 	}
 
@@ -99,11 +108,14 @@ func ProcessReplicationCall(data []byte) bool {
 	pos := 0
 
 	rclient_mutex.Lock()
+	defer rclient_mutex.Unlock()
+
 	stat_decompression_took += (time.Now().UnixNano() / 1000) - _started
 	for pos < len(data) {
 
 		if pos+1+4+4+4+4 > len(data) {
 			_err("Replication call error phase 1")
+			return false
 		}
 		item_op := data[pos]
 		pos += 1
@@ -150,7 +162,6 @@ func ProcessReplicationCall(data []byte) bool {
 	stat_key_touch += _stat_key_touch
 	stat_key_delete += _stat_key_delete
 	stat_flush += _stat_flush
-	rclient_mutex.Unlock()
 
 	return true
 }
