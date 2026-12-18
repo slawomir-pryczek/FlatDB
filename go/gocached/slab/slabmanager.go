@@ -427,7 +427,7 @@ func (this *StoredItem) Increment(by int64, expires uint32) (*StoredItem, []byte
 
 	slab_class := getSlabClass(int(this.slab_class_no))
 	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) { // hashmap could have reference to removed item and that item could reside in slab which also got removed
+	if int(this.slab_no) >= len(slab_class.slabs) { // hashmap could have reference to removed item and that item could previously reside in slab which also got removed
 		slab_class.mu.RUnlock()
 		return nil, nil
 	}
