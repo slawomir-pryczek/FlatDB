@@ -10,9 +10,6 @@ import (
 
 var cas_global = uint32(1)
 
-const CLEANUP_LIST_ITEM_RATIO int = 4
-const CLEANUP_LIST_ITEM_MIN int = 10
-
 // INITIALIZING -> CAN_USE -> SCHEDULED_FOR_DELETION
 const STATE_INITIALIZING byte = 0x0
 const STATE_CAN_USE byte = 0x5
@@ -51,9 +48,8 @@ type slab struct {
 
 	mu sync.Mutex
 
-	chunks_free_list    []uint16
-	chunks_cleanup_list []uint16
-	storage             []byte
+	chunks_free_list []uint16
+	storage          []byte
 
 	elx_expire      []uint32
 	elx_gc_next_run uint32
@@ -72,16 +68,6 @@ func makeSlab(chunk_size int, chunks_count int, storage []byte) *slab {
 		chunks_free_list[i] = uint16(chunks_count - i - 1)
 	}
 
-	cleanup_list_count := chunks_count / CLEANUP_LIST_ITEM_RATIO
-	if cleanup_list_count < CLEANUP_LIST_ITEM_MIN {
-		cleanup_list_count = CLEANUP_LIST_ITEM_MIN
-	}
-	if cleanup_list_count < chunks_count {
-		cleanup_list_count = chunks_count
-	}
-
-	chunks_cleanup_list := make([]uint16, 0, cleanup_list_count)
-
 	tmp := slab{}
 	tmp.allow_inserts = true
 	tmp.chunk_size = chunk_size
@@ -89,7 +75,6 @@ func makeSlab(chunk_size int, chunks_count int, storage []byte) *slab {
 	tmp.chunks_free = chunks_count
 
 	tmp.chunks_free_list = chunks_free_list
-	tmp.chunks_cleanup_list = chunks_cleanup_list
 	if storage == nil {
 		tmp.storage = make([]byte, chunk_size*chunks_count)
 	} else {
@@ -464,96 +449,4 @@ func GetNewCAS() uint32 {
 	}
 
 	return cas
-}
-
-// ##################################################################################
-// OLD CODE BELOW - NO LONGER USED
-
-// DELETE chunk only if it's in state CAN_USE
-// let's not delete UNINITIALIZED variables, it could lead to race condition
-// this should be used to do cleanup-delete -> remove expired items
-// for deleting live items we should use DeleteLiveChunk
-func (this *slab) DeleteChunkPostpone(chunk_id uint16) bool {
-
-	memory := this.getChunkMemoryPtr(chunk_id)
-
-	if !(memory[CHUNK_POS_STATE] == STATE_CAN_USE) {
-		return false
-	}
-
-	// check that the item is expired, if not - we cannot remove it
-	_tmp := memory[CHUNK_POS_EXPIRES : CHUNK_POS_EXPIRES+4]
-	_exp := binary.LittleEndian.Uint32(_tmp)
-	if _exp > uint32(common.TSNow()) {
-		return false
-	}
-
-	// if we're not reading anything from the chunk, remove it immediately!
-	_tmp = memory[CHUNK_POS_READ_LOCKS : CHUNK_POS_READ_LOCKS+4]
-	_read_lck := binary.LittleEndian.Uint32(_tmp)
-	if _read_lck == 0 {
-		this.chunks_free++
-		this.chunks_free_list = append(this.chunks_free_list, chunk_id)
-		memory[CHUNK_POS_STATE] = STATE_DELETED
-
-		this.elx_expire[chunk_id] = 0
-		return true
-	}
-
-	// otherwise if we have room on remove list - append it, and check later
-	if len(this.chunks_cleanup_list) < cap(this.chunks_cleanup_list) {
-
-		this.chunks_cleanup_list = append(this.chunks_cleanup_list, chunk_id)
-		memory[CHUNK_POS_STATE] = STATE_SCHEDULED_FOR_DELETION
-
-		this.elx_expire[chunk_id] = 0
-		return true
-
-	}
-
-	// we can't remove now - do nothing!
-	return false
-}
-
-func (this *slab) RunGC() {
-
-	this.mu.Lock()
-	defer this.mu.Unlock()
-
-	write_pos := 0
-	for _, chunk_id := range this.chunks_cleanup_list {
-
-		memory := this.getChunkMemoryPtr(chunk_id)
-
-		// we can remove only "scheduled for deletion"!
-		// because we're skipping EXPIRE comparison
-		if memory[CHUNK_POS_STATE] != STATE_SCHEDULED_FOR_DELETION {
-			this.chunks_cleanup_list[write_pos] = chunk_id
-			write_pos++
-			continue
-		}
-
-		// ensure not read locked, we don't need to check expiration time as the item is already scheduled
-		// for deletion!
-		_tmp := memory[CHUNK_POS_READ_LOCKS : CHUNK_POS_READ_LOCKS+4]
-		_read_lck := binary.LittleEndian.Uint32(_tmp)
-
-		if _read_lck < 0 {
-			panic("FATAL! Read lock <0 ...!")
-		}
-
-		if _read_lck > 0 {
-			this.chunks_cleanup_list[write_pos] = chunk_id
-			write_pos++
-			continue
-		}
-
-		this.chunks_free++
-		this.chunks_free_list = append(this.chunks_free_list, chunk_id)
-		memory[CHUNK_POS_STATE] = STATE_DELETED
-
-	}
-
-	// rewrite the cleanup list!
-	this.chunks_cleanup_list = this.chunks_cleanup_list[0:write_pos]
 }

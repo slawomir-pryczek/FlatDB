@@ -102,26 +102,8 @@ func init() {
 		time.Sleep(1 * time.Second)
 		for {
 			elxRun()
-			RunGC()
 		}
 	}()
-
-}
-
-func RunGC() {
-
-	for _, slab_class := range slab_classes {
-
-		// let's copy all slab addresses to run GC without locking the manager!
-		slab_class.mu.RLock()
-		_tmp := make([]*slab, len(slab_class.slabs))
-		copy(_tmp, slab_class.slabs)
-		slab_class.mu.RUnlock()
-
-		for _, slab := range _tmp {
-			slab.RunGC()
-		}
-	}
 
 }
 
