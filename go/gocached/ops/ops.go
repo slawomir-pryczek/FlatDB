@@ -12,9 +12,13 @@ import (
 )
 
 type kvstore struct {
-	key_map     map[string]slab.StoredItem
-	key_map_old map[string]slab.StoredItem
-	sync_key    map[string]byte
+	mu                    sync.RWMutex
+	key_map               map[string]slab.StoredItem
+	key_map_old           map[string]slab.StoredItem
+	sync_key              map[string]byte
+	stat_atomic_get_hit   uint64
+	stat_atomic_get_nohit uint64
+	// --- exact 64-byte hot cache line ---
 
 	stat_gc_passes    int
 	stat_gc_kept      int
@@ -27,10 +31,8 @@ type kvstore struct {
 	stat_add       int
 	stat_replace   int
 
-	stat_atomic_get_hit   uint64
-	stat_atomic_get_nohit uint64
-
-	mu sync.RWMutex
+	// --- prevent multithreaded false sharing, keep this struct cache-aligned so there's no drift   ---
+	_ [56]byte
 }
 
 /*
