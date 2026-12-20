@@ -2,11 +2,11 @@ package ops
 
 import (
 	"FlatDB/replication"
+	"FlatDB/tools"
 	"fmt"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/config"
-	"hash/crc32"
 	"os"
 	"strconv"
 	"strings"
@@ -70,8 +70,7 @@ func do_sync_task(task_id int) {
 
 	_getkey := func(key string, get_data bool) (uint32, uint32, []byte) {
 
-		cs := crc32.ChecksumIEEE([]byte(key))
-		kvs_num := int(cs) % len(kvstores)
+		kvs_num := tools.PickShard(key, len(kvstores))
 
 		kvstores[kvs_num].mu.RLock()
 		kvs := kvstores[kvs_num]

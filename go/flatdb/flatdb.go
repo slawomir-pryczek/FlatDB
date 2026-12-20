@@ -78,8 +78,7 @@ func init() {
 
 func main() {
 
-	num_cpu := runtime.NumCPU() * 2
-	runtime.GOMAXPROCS(num_cpu)
+	runtime.GOMAXPROCS(runtime.NumCPU())
 
 	handler_socket2.StatusPluginRegister(func() (string, string) {
 		var sb strings.Builder

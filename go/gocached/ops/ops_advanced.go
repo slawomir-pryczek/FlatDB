@@ -2,14 +2,13 @@ package ops
 
 import (
 	"FlatDB/gocached/slab"
-	"hash/crc32"
+	"FlatDB/tools"
 	"sync/atomic"
 )
 
 func OpAdvancedGetKey(key string, getBuffer func(int) []byte) ([]byte, uint32, uint32) {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 	var ret []byte = nil
 
 	kvstores[kvs_num].mu.RLock()
@@ -40,8 +39,7 @@ const ADVI_INSERT_OUT_OF_MEMORY = int8(2)
 // And
 func OpAdvancedInsert(key string, data []byte, expires uint32, cas *uint32, getBuffer func(int) []byte) (int8, *uint32, uint32, []byte) {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	defer kvstores[kvs_num].mu.Unlock()
@@ -125,8 +123,7 @@ func OpAdvancedInsert(key string, data []byte, expires uint32, cas *uint32, getB
 // special function for replication which won't trigger replication!
 func OpSetRawForReplicator(key string, data []byte, expires uint32) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	defer kvstores[kvs_num].mu.Unlock()

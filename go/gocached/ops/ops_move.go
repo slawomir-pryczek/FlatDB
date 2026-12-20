@@ -98,24 +98,24 @@ func ___domove(slab_class_no int, chunks []int) (int, int, int) {
 		stat_failed += _sf
 	}
 
-	/*cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
-	var ret []byte = nil
+	/*
+		kvs_num := tools.PickShard(key, len(kvstores))
+		var ret []byte = nil
 
-	kvstores[kvs_num].mu.RLock()
-	kvs := kvstores[kvs_num]
+		kvstores[kvs_num].mu.RLock()
+		kvs := kvstores[kvs_num]
 
-	item := getStoredItemUnsafe(kvs, key, false)
-	if item != nil {
-		ret = item.GetUsingBuffer(getBuffer)
-	}
-	kvstores[kvs_num].mu.RUnlock()
+		item := getStoredItemUnsafe(kvs, key, false)
+		if item != nil {
+			ret = item.GetUsingBuffer(getBuffer)
+		}
+		kvstores[kvs_num].mu.RUnlock()
 
-	if ret != nil {
-		atomic.AddUint64(&kvs.stat_atomic_get_hit, 1)
-	} else {
-		atomic.AddUint64(&kvs.stat_atomic_get_nohit, 1)
-	}*/
+		if ret != nil {
+			atomic.AddUint64(&kvs.stat_atomic_get_hit, 1)
+		} else {
+			atomic.AddUint64(&kvs.stat_atomic_get_nohit, 1)
+		}*/
 
 	return stat_moved, stat_expired, stat_failed
 }

@@ -3,9 +3,9 @@ package gocached
 import (
 	"FlatDB/gocached/common"
 	"FlatDB/gocached/slab"
+	"FlatDB/tools"
 	"fmt"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/hscommon"
-	"hash/crc32"
 	"math/rand/v2"
 	"os"
 	"runtime"
@@ -36,8 +36,7 @@ func init() {
 
 func OpSetKeyTest(key string, data []byte, expires uint32) {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs := &kvstores[int(cs)%len(kvstores)]
+	kvs := &kvstores[tools.PickShard(key, len(kvstores))]
 
 	kvs.mu.Lock()
 
@@ -52,8 +51,7 @@ func OpSetKeyTest(key string, data []byte, expires uint32) {
 
 func OpGetKeyTest(key string) []byte {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs := &kvstores[int(cs)%len(kvstores)]
+	kvs := &kvstores[tools.PickShard(key, len(kvstores))]
 
 	ret := []byte{}
 	cas := uint32(0)

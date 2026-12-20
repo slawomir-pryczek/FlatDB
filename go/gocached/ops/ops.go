@@ -3,8 +3,8 @@ package ops
 import (
 	"FlatDB/gocached/common"
 	"FlatDB/gocached/slab"
+	"FlatDB/tools"
 	"fmt"
-	"hash/crc32"
 	"runtime"
 	"strconv"
 	"sync"
@@ -53,8 +53,12 @@ func (this *kvstore) GetOldMap() map[string]slab.StoredItem {
 var kvstores []*kvstore
 
 func init() {
+	if runtime.NumCPU() <= 4 {
+		kvstores = make([]*kvstore, 128)
+	} else {
+		kvstores = make([]*kvstore, 256)
+	}
 
-	kvstores = make([]*kvstore, runtime.NumCPU()*4)
 	for i := 0; i < len(kvstores); i++ {
 
 		tmp := kvstore{}
@@ -92,8 +96,7 @@ func getStoredItemUnsafe(kvs *kvstore, key string, can_move_item bool) *slab.Sto
 
 func OpExists(key string) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.RLock()
 	kvs := kvstores[kvs_num]
@@ -107,8 +110,7 @@ func OpExists(key string) bool {
 
 func OpGetExpires(key string) uint32 {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.RLock()
 	kvs := kvstores[kvs_num]
@@ -125,8 +127,7 @@ func OpGetExpires(key string) uint32 {
 
 func OpGetCAS(key string) uint32 {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.RLock()
 	kvs := kvstores[kvs_num]
@@ -143,8 +144,7 @@ func OpGetCAS(key string) uint32 {
 
 func OpDelete(key string) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	kvs := kvstores[kvs_num]
@@ -188,8 +188,7 @@ func OpDelete(key string) bool {
 
 func OpSetKey(key string, data []byte, expires uint32) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	kvs := kvstores[kvs_num]
@@ -225,8 +224,8 @@ func OpSetKey(key string, data []byte, expires uint32) bool {
 
 func OpGetKey(key string, getBuffer func(int) []byte) []byte {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
+
 	var ret []byte = nil
 
 	kvstores[kvs_num].mu.RLock()
@@ -249,8 +248,7 @@ func OpGetKey(key string, getBuffer func(int) []byte) []byte {
 
 func OpAddKey(key string, data []byte, expires uint32) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	kvs := kvstores[kvs_num]
@@ -278,8 +276,7 @@ func OpAddKey(key string, data []byte, expires uint32) bool {
 
 func OpReplaceKey(key string, data []byte, expires uint32) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	kvs := kvstores[kvs_num]
@@ -327,8 +324,7 @@ func OpArithmetics(key string, data []byte, increment bool, expires *uint32) []b
 		return nil
 	}
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	kvs := kvstores[kvs_num]
@@ -377,8 +373,7 @@ func OpArithmetics(key string, data []byte, increment bool, expires *uint32) []b
 
 func OpTouch___NoCasUpdate(key string, expires uint32, cas *uint32) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	defer kvstores[kvs_num].mu.Unlock()
@@ -404,8 +399,7 @@ func OpTouch___NoCasUpdate(key string, expires uint32, cas *uint32) bool {
 
 func OpTouch(key string, expires uint32, in_out_cas *uint32) bool {
 
-	cs := crc32.ChecksumIEEE([]byte(key))
-	kvs_num := int(cs) % len(kvstores)
+	kvs_num := tools.PickShard(key, len(kvstores))
 
 	kvstores[kvs_num].mu.Lock()
 	defer kvstores[kvs_num].mu.Unlock()
