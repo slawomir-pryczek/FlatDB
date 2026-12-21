@@ -53,6 +53,12 @@ var slabs_allocated = int32(0)
 var slabs_freed = int32(0)
 var slab_classes []*slab_class
 
+// Slab size fast lookup
+const ss_lookup_table_size = 4096
+
+var ss_lookup_table [ss_lookup_table_size]int8
+var ss_chunk_sizes []int
+
 func init() {
 
 	slab_classes = make([]*slab_class, 0)
@@ -98,6 +104,21 @@ func init() {
 		i++
 	}
 
+	// slab sizes fast lookup
+	ss_chunk_sizes = make([]int, len(slab_classes))
+	for i, c := range slab_classes {
+		ss_chunk_sizes[i] = c.slab_chunk_size
+	}
+	for s := 0; s < ss_lookup_table_size; s++ {
+		ss_lookup_table[s] = -1
+		for slab_class, slab_size := range ss_chunk_sizes {
+			if s < slab_size {
+				ss_lookup_table[s] = int8(slab_class)
+				break
+			}
+		}
+	}
+
 	// automatic cleanup function!
 	go func() {
 		time.Sleep(1 * time.Second)
@@ -121,9 +142,21 @@ func getSlabClassFromSize(size_data int) *slab_class {
 
 	requested_chunk_size := CalculateChunkSizeI(size_data)
 
+	if requested_chunk_size < ss_lookup_table_size {
+		idx := ss_lookup_table[requested_chunk_size]
+		if idx < 0 {
+			return nil
+		}
+		return slab_classes[idx]
+	}
+
 	slab_class_no := -1
-	for i := 0; i < len(slab_classes); i++ {
-		if requested_chunk_size < slab_classes[i].slab_chunk_size {
+	large_chunk_start := int(ss_lookup_table[len(ss_lookup_table)-1])
+	if large_chunk_start < 0 {
+		return nil // all allowed sizes are inside the lookup table
+	}
+	for i := large_chunk_start; i < len(ss_chunk_sizes); i++ {
+		if requested_chunk_size < ss_chunk_sizes[i] {
 			slab_class_no = i
 			break
 		}
@@ -132,7 +165,6 @@ func getSlabClassFromSize(size_data int) *slab_class {
 	if slab_class_no == -1 {
 		return nil
 	}
-
 	return getSlabClass(slab_class_no)
 }
 
