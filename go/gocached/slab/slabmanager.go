@@ -15,7 +15,7 @@ type slab_class struct {
 	slab_margin          int
 	slab_size_multiplier int
 
-	slabs []*slab
+	slab atomic.Pointer[[]*slab]
 
 	mu             sync.RWMutex
 	_lastfree_slab int
@@ -90,7 +90,8 @@ func init() {
 		tmp.slab_margin = margin
 		tmp.slab_size_multiplier = size_multiplier
 
-		tmp.slabs = make([]*slab, 0)
+		_sl := make([]*slab, 0)
+		tmp.slab.Store(&_sl)
 		slab_classes = append(slab_classes, &tmp)
 
 		size += (factor + 1) * size
@@ -135,24 +136,30 @@ func getSlabClassFromSize(size_data int) *slab_class {
 	return getSlabClass(slab_class_no)
 }
 
-// add slab this function is not safe, you need to acquire lock to call it!
-func (this *slab_class) _addSlabUnsafe() *int {
+func (this *slab_class) onSlabChanged() {
+
+}
+
+// add slab this function is not safe, you need to acquire lock to call it.
+// Returns new slab plus new slab number
+func (this *slab_class) _addSlabUnsafe() (*slab, int) {
 
 	// we cannot allocate any more
 	if atomic.LoadInt32(&slabs_allocated) >= slabs_max {
-		return nil
+		return nil, -1
 	}
 	atomic.AddInt32(&slabs_allocated, int32(this.slab_size_multiplier))
 
 	mem_size := (this.slab_chunk_size * this.slab_chunk_count) + this.slab_margin
 	tmp := makeSlab(this.slab_chunk_size, this.slab_chunk_count, make([]byte, mem_size))
 
-	//this.mu.Lock()
-	this.slabs = append(this.slabs, tmp)
-	ret := len(this.slabs) - 1
-	//this.mu.Unlock()
+	slabs_old := *(this.slab.Load())
+	slabs := make([]*slab, len(slabs_old), len(slabs_old)+1)
+	copy(slabs, slabs_old)
+	slabs = append(slabs, tmp)
+	this.slab.Store(&slabs)
 
-	return &ret
+	return tmp, len(slabs) - 1
 }
 
 var xxxx = 0
@@ -176,20 +183,17 @@ func Store(data []byte, expires uint32) *StoredItem {
 	cas := uint32(0)
 
 	// Add item in already allocated slab(s), this operation won't write to slab list
-	// acquire read lock!
-	slab_class.mu.RLock()
-	_len := len(slab_class.slabs)
-
+	// and won't require slab class locking as we get slab list snapshot
+	slabs := *(slab_class.slab.Load())
+	_len := len(slabs)
 	if _len > 2 {
-		_rnd_slab := int(cas_global+expires) % _len
-		if slab_class.slabs[_rnd_slab].chunks_free > 0 {
+		_rnd_slab := int(cas_global+expires) % len(slabs)
+		if slabs[_rnd_slab].chunks_free > 0 {
 
-			if ok, _chunk_no, _cas := slab_class.slabs[_rnd_slab].Store(expires, data); ok {
+			if ok, _chunk_no, _cas := slabs[_rnd_slab].Store(expires, data); ok {
 				slab_no = _rnd_slab
 				chunk_no = int(_chunk_no)
 				cas = _cas
-
-				slab_class.mu.RUnlock()
 				return &StoredItem{slab_class.slab_class_no, uint16(slab_no), uint16(chunk_no), cas, expires}
 			}
 		}
@@ -200,11 +204,11 @@ func Store(data []byte, expires uint32) *StoredItem {
 		// don't lock SLAB, operations are thread safe, so we're doing double-check!
 		// TODO: Can be unsafe!
 		pos := (i + shuffle) % _len
-		if slab_class.slabs[pos].chunks_free == 0 {
+		if slabs[pos].chunks_free == 0 {
 			continue
 		}
 
-		if ok, _chunk_no, _cas := slab_class.slabs[pos].Store(expires, data); ok {
+		if ok, _chunk_no, _cas := slabs[pos].Store(expires, data); ok {
 			slab_no = pos
 			chunk_no = int(_chunk_no)
 			cas = _cas
@@ -214,63 +218,43 @@ func Store(data []byte, expires uint32) *StoredItem {
 			}
 		}
 	}
-	slab_class.mu.RUnlock()
 
-	for chunk_no == -1 && false {
-
-		pos, _ := slab_class.elxGCWalk()
-		if pos < 0 {
-			break
-		}
-
-		slab_class.mu.RLock()
-		if slab_class.slabs[pos].chunks_free > 0 {
-
-			if ok, _chunk_no, _cas := slab_class.slabs[pos].Store(expires, data); ok {
-				slab_no = pos
-				chunk_no = int(_chunk_no)
-				cas = _cas
-			}
-		}
-		slab_class.mu.RUnlock()
-
-	}
-
-	//	ok let's try to allocate a new SLAB, this is write-op, so we'll nee a lock
+	// We can't store as there are no free slabs left. Let's try to allocate.
+	// 1. Do a write lock so only one thread will be allocating at once
+	// 2. Re-check the last slab to be sure there's no space as some other thread might have allocated already!
 	if chunk_no == -1 {
 		if xxxx%10000 == 0 {
 			fmt.Print("x")
 		}
 
 		slab_class.mu.Lock()
-		for i := 0; chunk_no == -1 && i < len(slab_class.slabs); i++ {
 
-			// this time DO locking, so we're sure we put the value in cache if we still
-			// have some memory avail
-			if ok, _chunk_no, _cas := slab_class.slabs[i].Store(expires, data); ok {
-				slab_no = i
+		// Reload and re-test the last slab
+		slabs := *(slab_class.slab.Load())
+		if len(slabs) > 0 {
+			slab_last_no := len(slabs) - 1
+			slab_last := slabs[slab_last_no]
+			if ok, _chunk_no, _cas := slab_last.Store(expires, data); ok {
+				slab_no = slab_last_no
 				chunk_no = int(_chunk_no)
 				cas = _cas
 			}
 		}
 
 		if chunk_no == -1 {
-			slab_no_ptr := slab_class._addSlabUnsafe()
-			if slab_no_ptr != nil {
-
-				if ok, _chunk_no, _cas := slab_class.slabs[*slab_no_ptr].Store(expires, data); ok {
-					slab_no = *slab_no_ptr
+			_slab, _slab_no := slab_class._addSlabUnsafe()
+			if _slab != nil {
+				if ok, _chunk_no, _cas := _slab.Store(expires, data); ok {
+					slab_no = _slab_no
 					chunk_no = int(_chunk_no)
 					cas = _cas
 				}
-
 			}
 		}
 
 		if slab_no >= 0 {
 			slab_class._lastfree_slab = slab_no
 		}
-
 		slab_class.mu.Unlock()
 	}
 
@@ -288,13 +272,11 @@ func Store(data []byte, expires uint32) *StoredItem {
 func (this *StoredItem) GetUsingBuffer(getBuffer func(int) []byte) []byte {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) {
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) {
 		return nil
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	chunk := slab.GetChunkForReadC(this.chunk_no, this.CAS)
 	if chunk == nil {
@@ -312,13 +294,11 @@ func (this *StoredItem) GetUsingBuffer(getBuffer func(int) []byte) []byte {
 func (this *StoredItem) Get() []byte {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) {
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) {
 		return nil
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	chunk := slab.GetChunkForReadC(this.chunk_no, this.CAS)
 	if chunk == nil {
@@ -336,13 +316,11 @@ func (this *StoredItem) Get() []byte {
 func (this *StoredItem) Exists() bool {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) {
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) {
 		return false
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	if cas, exists := slab.ReadCAS(this.chunk_no); exists {
 		if cas == this.CAS {
@@ -356,37 +334,23 @@ func (this *StoredItem) Exists() bool {
 func (this *StoredItem) Delete() {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) {
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) {
 		return
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	slab.DeleteLiveChunk(this.chunk_no, this.CAS)
-
-	/*slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
-
-	slab.DeleteChunk(this.chunk_no)*/
-
-	//slab_classes[this.slab_class_no].slabs[this.slab_no].DeleteChunk(this.chunk_no)
-
 }
 
 func (this *StoredItem) Touch___NoCasUpdate(expires uint32) bool {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) {
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) {
 		return false
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	return slab.Touch___NoCasUpdate(this.chunk_no, this.CAS, expires)
 }
@@ -394,13 +358,11 @@ func (this *StoredItem) Touch___NoCasUpdate(expires uint32) bool {
 func (this *StoredItem) Touch(expires uint32) (bool, uint32) {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) {
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) {
 		return false, 0
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	return slab.Touch(this.chunk_no, this.CAS, expires)
 }
@@ -408,13 +370,11 @@ func (this *StoredItem) Touch(expires uint32) (bool, uint32) {
 func (this *StoredItem) Increment(by int64, expires uint32) (*StoredItem, []byte) {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) { // hashmap could have reference to removed item and that item could previously reside in slab which also got removed
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) { // hashmap could have reference to removed item and that item could previously reside in slab which also got removed
 		return nil, nil
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	value, new_data, new_cas := slab.Increment(this.chunk_no, this.CAS, by, expires)
 	if value == nil {
@@ -458,13 +418,11 @@ func (this *StoredItem) ReplaceCAS(oldCAS, newCAS uint32) bool {
 	}
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slab_class.mu.RLock()
-	if int(this.slab_no) >= len(slab_class.slabs) {
-		slab_class.mu.RUnlock()
+	slabs := *(slab_class.slab.Load())
+	if int(this.slab_no) >= len(slabs) {
 		return false
 	}
-	slab := slab_class.slabs[this.slab_no]
-	slab_class.mu.RUnlock()
+	slab := slabs[this.slab_no]
 
 	return slab.ReplaceCAS(this.chunk_no, oldCAS, newCAS)
 }

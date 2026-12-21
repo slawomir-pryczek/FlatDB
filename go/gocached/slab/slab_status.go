@@ -22,6 +22,7 @@ func GetSlabInfo() string {
 	for i := 0; i < len(slab_classes); i++ {
 
 		slb := slab_classes[i]
+		slabs := *slb.slab.Load()
 
 		// get chunk statistics
 		buckets := hscommon.NewBucketStats(20)
@@ -32,24 +33,24 @@ func GetSlabInfo() string {
 		for i := 0; ; i++ {
 
 			slb.mu.RLock()
-			if i >= len(slb.slabs) {
+			if i >= len(slabs) {
 				slb.mu.RUnlock()
 				break
 			}
 			stat_items.beginChunk(slb.slab_chunk_count)
 			slb.mu.RUnlock()
 
-			slb.slabs[i].mu.Lock()
-			stat_slab[0] += slb.slabs[i].stat_alloc_size
-			stat_slab[1] += slb.slabs[i].stat_op_alloc
-			stat_slab[2] += slb.slabs[i].stat_op_delete
-			stat_slab[3] += slb.slabs[i].stat_op_delete_postponed
-			stat_slab[4] += slb.slabs[i].stat_op_free
-			stat_slab[5] += slb.slabs[i].stat_op_free_postponed
-			stat_slab[6] += slb.slabs[i].stat_gc_run_count
-			stat_slab[7] += slb.slabs[i].stat_gc_skip_count
-			memory := slb.slabs[i].storage
-			slb.slabs[i].mu.Unlock()
+			slabs[i].mu.Lock()
+			stat_slab[0] += slabs[i].stat_alloc_size
+			stat_slab[1] += slabs[i].stat_op_alloc
+			stat_slab[2] += slabs[i].stat_op_delete
+			stat_slab[3] += slabs[i].stat_op_delete_postponed
+			stat_slab[4] += slabs[i].stat_op_free
+			stat_slab[5] += slabs[i].stat_op_free_postponed
+			stat_slab[6] += slabs[i].stat_gc_run_count
+			stat_slab[7] += slabs[i].stat_gc_skip_count
+			memory := slabs[i].storage
+			slabs[i].mu.Unlock()
 
 			now := uint32(hscommon.TSNow())
 			stat_used := 0
@@ -88,15 +89,15 @@ func GetSlabInfo() string {
 		prev_chunk_size = slb.slab_chunk_size
 
 		slb.mu.RLock()
-		tg.AddRow(fmt.Sprintf("%d", slb.slab_class_no), fmt.Sprintf(" x%d", len(slb.slabs)),
+		tg.AddRow(fmt.Sprintf("%d", slb.slab_class_no), fmt.Sprintf(" x%d", len(slabs)),
 			hscommon.FormatBytes(uint64(slb.slab_chunk_size)), fmt.Sprintf("%d", slb.slab_chunk_count),
 			stat_items.getUsed(), stat_items.getWasted(), buckets_str, stat_items.getAvgTTL(),
 			fmt.Sprintf("%d", stat_items.expired), fmt.Sprintf("%d", stat_items.exp_stats[0]), fmt.Sprintf("%d", stat_items.exp_stats[1]), fmt.Sprintf("%d", stat_items.exp_stats[2]), fmt.Sprintf("%d", stat_items.exp_stats[3]),
 			s_avg, s_lo_hi)
 		if slb.slab_size_multiplier <= 1 {
-			stat_slabs_total_lo += len(slb.slabs)
+			stat_slabs_total_lo += len(slabs)
 		} else {
-			stat_slabs_total_hi += len(slb.slabs)
+			stat_slabs_total_hi += len(slabs)
 		}
 		slb.mu.RUnlock()
 
@@ -120,12 +121,14 @@ func GetSlabInfo() string {
 	for i := 0; i < len(slab_classes); i++ {
 
 		slb := slab_classes[i]
+		slabs := *slb.slab.Load()
+
 		slb.mu.RLock()
 
 		_size := hscommon.FormatBytes(uint64((slb.slab_chunk_count * slb.slab_chunk_size) + slb.slab_margin))
 		_allocated := "-"
-		if len(slb.slabs) > 0 {
-			_tmp := len(slb.slabs[0].storage) * len(slb.slabs)
+		if len(slabs) > 0 {
+			_tmp := len(slabs[0].storage) * len(slabs)
 			_allocated = hscommon.FormatBytesI(uint64(_tmp))
 			sum_storage += _tmp
 		}

@@ -90,10 +90,9 @@ func (this *slab_class) elxGCWalk() (int, string) {
 	stat_age_run := 0
 	stat_age_needed := 0
 
+	slabs := *(this.slab.Load())
+	_slab_count := len(slabs)
 	this.mu.RLock()
-	_tmp := make([]*slab, len(this.slabs))
-	copy(_tmp, this.slabs)
-	_slab_count := len(this.slabs)
 	pos := this._lastfree_slab + 1
 	this.mu.RUnlock()
 
@@ -101,7 +100,7 @@ func (this *slab_class) elxGCWalk() (int, string) {
 
 		pos++
 		slab_no := pos % _slab_count
-		slab := _tmp[slab_no]
+		slab := slabs[slab_no]
 
 		if now <= slab.elx_gc_next_run || slab.elx_gc_next_run == 0 {
 			slab.mu.Lock()
@@ -208,14 +207,11 @@ func elxRun() {
 func RunGCForSlab(slab_class_no, slab_no uint16) bool {
 
 	sclass := slab_classes[slab_class_no]
-
-	sclass.mu.RLock()
-	if int(slab_no) >= len(sclass.slabs) {
-		sclass.mu.RUnlock()
+	slabs := *sclass.slab.Load()
+	if int(slab_no) >= len(slabs) {
 		return false
 	}
-	slab := sclass.slabs[slab_no]
-	sclass.mu.RUnlock()
+	slab := slabs[slab_no]
 
 	slab.mu.Lock()
 	// maybe we won't need to run the GC as all chunks are free

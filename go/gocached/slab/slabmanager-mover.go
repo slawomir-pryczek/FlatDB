@@ -52,14 +52,10 @@ func MoveSlabsStart(rbl_settings string) [][]int {
 	stat := make([]globalStats, len(slab_classes))
 
 	for slab_class_no, slab_class := range slab_classes {
-		slab_class.mu.RLock()
-		_tmp := make([]*slab, len(slab_class.slabs))
-		copy(_tmp, slab_class.slabs)
-		_slab_count := len(slab_class.slabs)
-		slab_class.mu.RUnlock()
+		_tmp := *(slab_class.slab.Load())
 
 		stat[slab_class_no].chunks_per_slab = slab_class.slab_chunk_count
-		for i := 0; i < _slab_count; i++ {
+		for i := 0; i < len(_tmp); i++ {
 
 			chunk := _tmp[i]
 			chunk.mu.Lock()
@@ -166,10 +162,15 @@ func MoveSlabsFinish(_cfg [][]int) {
 		slab_class := slab_classes[slab_class_no]
 		slab_class.mu.Lock()
 
-		for len(slab_class.slabs) > 0 {
+		slabs_old := *(slab_class.slab.Load())
+		slabs := make([]*slab, len(slabs_old))
+		copy(slabs, slabs_old)
 
-			_l := len(slab_class.slabs)
-			slab := slab_class.slabs[_l-1]
+		freed := false
+		for len(slabs) > 0 {
+
+			_l := len(slabs)
+			slab := slabs[_l-1]
 			slab.mu.Lock()
 
 			if slab.allow_inserts {
@@ -182,13 +183,19 @@ func MoveSlabsFinish(_cfg [][]int) {
 				slab.mu.Unlock()
 				break
 			}
-			slab_class.slabs[_l-1] = nil
-			slab_class.slabs = slab_class.slabs[:_l-1]
+			slabs[_l-1] = nil
+			slabs = slabs[:_l-1]
 			slab_class.stat_slab_freed++
 			slab.mu.Unlock()
 
 			atomic.AddInt32(&slabs_allocated, int32(-slab_class.slab_size_multiplier))
 			atomic.AddInt32(&slabs_freed, int32(slab_class.slab_size_multiplier))
+			freed = true
+		}
+
+		if freed {
+			slab_class.slab.Store(&slabs)
+			slab_class.onSlabChanged()
 		}
 
 		// DESC192811
@@ -207,10 +214,10 @@ func MoveSlabsFinish(_cfg [][]int) {
 		// Then the rebalance process needs to be repeated
 		// This situation can be monitored using "Interrupted Slabs counter"
 		for _, slab_no := range toremove_list {
-			if slab_no < len(slab_class.slabs) {
-				slab_class.slabs[slab_no].mu.Lock()
-				slab_class.slabs[slab_no].allow_inserts = true
-				slab_class.slabs[slab_no].mu.Unlock()
+			if slab_no < len(slabs) {
+				slabs[slab_no].mu.Lock()
+				slabs[slab_no].allow_inserts = true
+				slabs[slab_no].mu.Unlock()
 
 				slab_class.stat_rebal_slab_interrupted++
 			}
@@ -227,15 +234,13 @@ func MoveSlabsFinish(_cfg [][]int) {
 func __lock_for_read(slab_class_no, slab_no uint16, lock bool) {
 
 	sclass := slab_classes[slab_class_no]
+	slabs := *sclass.slab.Load()
 
-	sclass.mu.RLock()
-	if int(slab_no) >= len(sclass.slabs) {
-		sclass.mu.RUnlock()
+	if int(slab_no) >= len(slabs) {
 		return
 	}
-	slab := sclass.slabs[slab_no]
-	sclass.mu.RUnlock()
-
+	slab := slabs[slab_no]
+	
 	slab.mu.Lock()
 	slab.allow_inserts = !lock
 	slab.mu.Unlock()
