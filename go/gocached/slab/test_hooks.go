@@ -29,7 +29,7 @@ func CheckSlabs() SlabStats {
 	for _, class := range slab_classes {
 
 		class.mu.RLock()
-		slabs := append([]*slab{}, class.slabs...)
+		slabs := *(class.slabsptr.Load())
 		ret.Interrupted += class.stat_rebal_slab_interrupted
 		class.mu.RUnlock()
 
@@ -112,9 +112,8 @@ func (this *StoredItem) TestCanLockClass() bool {
 // TestOpenReader starts reading the item, chunk can't be freed until Release is called
 func (this *StoredItem) TestOpenReader() *chunk {
 	class := getSlabClass(int(this.slab_class_no))
-	class.mu.RLock()
-	defer class.mu.RUnlock()
-	return class.slabs[this.slab_no].GetChunkForReadC(this.chunk_no, this.CAS)
+	slabs := *(class.slabsptr.Load())
+	return slabs[this.slab_no].GetChunkForReadC(this.chunk_no, this.CAS)
 }
 
 // TestRunGC runs GC for the slab where item is stored, returns number of free chunks
@@ -122,9 +121,8 @@ func (this *StoredItem) TestRunGC() int {
 	RunGCForSlab(uint16(this.slab_class_no), this.slab_no)
 
 	class := getSlabClass(int(this.slab_class_no))
-	class.mu.RLock()
-	defer class.mu.RUnlock()
-	s := class.slabs[this.slab_no]
+	slabs := *(class.slabsptr.Load())
+	s := slabs[this.slab_no]
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.chunks_free
