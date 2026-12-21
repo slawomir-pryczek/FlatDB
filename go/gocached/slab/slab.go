@@ -120,6 +120,8 @@ func (this *slab) CanStore() bool {
 // Structure used is STATE(byte), READ_LOCKS(uint32), EXPIRES(uint32), DATA_SIZE(uint32), USER_DATA
 func (this *slab) Store(expires uint32, data []byte) (bool, uint16, uint32) {
 
+	const fastpath_item_size = 4096
+
 	if CalculateChunkSizeI(len(data)) > this.chunk_size {
 		panic("Chunk data too long")
 	}
@@ -163,7 +165,9 @@ func (this *slab) Store(expires uint32, data []byte) (bool, uint16, uint32) {
 
 	// Write SLAB data without holding LOCK
 	// we need to initialize CAS, EXPIRATION, and RLOCKS before!
-	this.mu.Unlock()
+	if len(data) > fastpath_item_size {
+		this.mu.Unlock()
+	}
 
 	// P=13 - datasize
 	p = CHUNK_POS_DATASIZE
@@ -175,7 +179,9 @@ func (this *slab) Store(expires uint32, data []byte) (bool, uint16, uint32) {
 	p += len(data)
 
 	// set item state to initialized, double check because the item could get deleted in the meantime!!
-	this.mu.Lock()
+	if len(data) > fastpath_item_size {
+		this.mu.Lock()
+	}
 	if memory[CHUNK_POS_STATE] == STATE_INITIALIZING {
 		memory[CHUNK_POS_STATE] = STATE_CAN_USE
 	}
