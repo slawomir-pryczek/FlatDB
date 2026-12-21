@@ -90,7 +90,7 @@ func (this *slab_class) elxGCWalk() (int, string) {
 	stat_age_run := 0
 	stat_age_needed := 0
 
-	slabs := *(this.slab.Load())
+	slabs := *(this.slabsptr.Load())
 	_slab_count := len(slabs)
 	this.mu.RLock()
 	pos := this._lastfree_slab + 1
@@ -207,7 +207,7 @@ func elxRun() {
 func RunGCForSlab(slab_class_no, slab_no uint16) bool {
 
 	sclass := slab_classes[slab_class_no]
-	slabs := *sclass.slab.Load()
+	slabs := *sclass.slabsptr.Load()
 	if int(slab_no) >= len(slabs) {
 		return false
 	}

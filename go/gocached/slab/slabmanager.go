@@ -15,7 +15,7 @@ type slab_class struct {
 	slab_margin          int
 	slab_size_multiplier int
 
-	slab atomic.Pointer[[]*slab]
+	slabsptr atomic.Pointer[[]*slab]
 
 	mu             sync.RWMutex
 	_lastfree_slab int
@@ -91,7 +91,7 @@ func init() {
 		tmp.slab_size_multiplier = size_multiplier
 
 		_sl := make([]*slab, 0)
-		tmp.slab.Store(&_sl)
+		tmp.slabsptr.Store(&_sl)
 		slab_classes = append(slab_classes, &tmp)
 
 		size += (factor + 1) * size
@@ -153,11 +153,11 @@ func (this *slab_class) _addSlabUnsafe() (*slab, int) {
 	mem_size := (this.slab_chunk_size * this.slab_chunk_count) + this.slab_margin
 	tmp := makeSlab(this.slab_chunk_size, this.slab_chunk_count, make([]byte, mem_size))
 
-	slabs_old := *(this.slab.Load())
+	slabs_old := *(this.slabsptr.Load())
 	slabs := make([]*slab, len(slabs_old), len(slabs_old)+1)
 	copy(slabs, slabs_old)
 	slabs = append(slabs, tmp)
-	this.slab.Store(&slabs)
+	this.slabsptr.Store(&slabs)
 
 	return tmp, len(slabs) - 1
 }
@@ -184,7 +184,7 @@ func Store(data []byte, expires uint32) *StoredItem {
 
 	// Add item in already allocated slab(s), this operation won't write to slab list
 	// and won't require slab class locking as we get slab list snapshot
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	_len := len(slabs)
 	if _len > 2 {
 		_rnd_slab := int(cas_global+expires) % len(slabs)
@@ -230,7 +230,7 @@ func Store(data []byte, expires uint32) *StoredItem {
 		slab_class.mu.Lock()
 
 		// Reload and re-test the last slab
-		slabs := *(slab_class.slab.Load())
+		slabs := *(slab_class.slabsptr.Load())
 		if len(slabs) > 0 {
 			slab_last_no := len(slabs) - 1
 			slab_last := slabs[slab_last_no]
@@ -272,7 +272,7 @@ func Store(data []byte, expires uint32) *StoredItem {
 func (this *StoredItem) GetUsingBuffer(getBuffer func(int) []byte) []byte {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) {
 		return nil
 	}
@@ -294,7 +294,7 @@ func (this *StoredItem) GetUsingBuffer(getBuffer func(int) []byte) []byte {
 func (this *StoredItem) Get() []byte {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) {
 		return nil
 	}
@@ -316,7 +316,7 @@ func (this *StoredItem) Get() []byte {
 func (this *StoredItem) Exists() bool {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) {
 		return false
 	}
@@ -334,7 +334,7 @@ func (this *StoredItem) Exists() bool {
 func (this *StoredItem) Delete() {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) {
 		return
 	}
@@ -346,7 +346,7 @@ func (this *StoredItem) Delete() {
 func (this *StoredItem) Touch___NoCasUpdate(expires uint32) bool {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) {
 		return false
 	}
@@ -358,7 +358,7 @@ func (this *StoredItem) Touch___NoCasUpdate(expires uint32) bool {
 func (this *StoredItem) Touch(expires uint32) (bool, uint32) {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) {
 		return false, 0
 	}
@@ -370,7 +370,7 @@ func (this *StoredItem) Touch(expires uint32) (bool, uint32) {
 func (this *StoredItem) Increment(by int64, expires uint32) (*StoredItem, []byte) {
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) { // hashmap could have reference to removed item and that item could previously reside in slab which also got removed
 		return nil, nil
 	}
@@ -418,7 +418,7 @@ func (this *StoredItem) ReplaceCAS(oldCAS, newCAS uint32) bool {
 	}
 
 	slab_class := getSlabClass(int(this.slab_class_no))
-	slabs := *(slab_class.slab.Load())
+	slabs := *(slab_class.slabsptr.Load())
 	if int(this.slab_no) >= len(slabs) {
 		return false
 	}

@@ -22,7 +22,7 @@ func GetSlabInfo() string {
 	for i := 0; i < len(slab_classes); i++ {
 
 		slb := slab_classes[i]
-		slabs := *slb.slab.Load()
+		slabs := *slb.slabsptr.Load()
 
 		// get chunk statistics
 		buckets := hscommon.NewBucketStats(20)
@@ -121,7 +121,7 @@ func GetSlabInfo() string {
 	for i := 0; i < len(slab_classes); i++ {
 
 		slb := slab_classes[i]
-		slabs := *slb.slab.Load()
+		slabs := *slb.slabsptr.Load()
 
 		slb.mu.RLock()
 

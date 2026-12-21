@@ -52,7 +52,7 @@ func MoveSlabsStart(rbl_settings string) [][]int {
 	stat := make([]globalStats, len(slab_classes))
 
 	for slab_class_no, slab_class := range slab_classes {
-		_tmp := *(slab_class.slab.Load())
+		_tmp := *(slab_class.slabsptr.Load())
 
 		stat[slab_class_no].chunks_per_slab = slab_class.slab_chunk_count
 		for i := 0; i < len(_tmp); i++ {
@@ -162,7 +162,7 @@ func MoveSlabsFinish(_cfg [][]int) {
 		slab_class := slab_classes[slab_class_no]
 		slab_class.mu.Lock()
 
-		slabs_old := *(slab_class.slab.Load())
+		slabs_old := *(slab_class.slabsptr.Load())
 		slabs := make([]*slab, len(slabs_old))
 		copy(slabs, slabs_old)
 
@@ -194,7 +194,7 @@ func MoveSlabsFinish(_cfg [][]int) {
 		}
 
 		if freed {
-			slab_class.slab.Store(&slabs)
+			slab_class.slabsptr.Store(&slabs)
 			slab_class.onSlabChanged()
 		}
 
@@ -234,13 +234,13 @@ func MoveSlabsFinish(_cfg [][]int) {
 func __lock_for_read(slab_class_no, slab_no uint16, lock bool) {
 
 	sclass := slab_classes[slab_class_no]
-	slabs := *sclass.slab.Load()
+	slabs := *sclass.slabsptr.Load()
 
 	if int(slab_no) >= len(slabs) {
 		return
 	}
 	slab := slabs[slab_no]
-	
+
 	slab.mu.Lock()
 	slab.allow_inserts = !lock
 	slab.mu.Unlock()
