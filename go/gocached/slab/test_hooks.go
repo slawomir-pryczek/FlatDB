@@ -127,3 +127,14 @@ func (this *StoredItem) TestRunGC() int {
 	defer s.mu.Unlock()
 	return s.chunks_free
 }
+
+// TestSetCAS sets global CAS counter, next item will get cas+1
+func TestSetCAS(cas uint32) {
+	atomic.StoreUint32(&cas_global, cas)
+}
+
+// TestLockSlab makes the slab which holds this item read only, same as rebalancer does. Returns number of slab class
+func (this *StoredItem) TestLockSlab() int {
+	__lock_for_read(uint16(this.slab_class_no), this.slab_no, true)
+	return int(this.slab_class_no)
+}

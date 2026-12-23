@@ -25,3 +25,23 @@ func CountItems() (live int, entries int) {
 	}
 	return live, entries
 }
+
+// TestMoveKey locks the slab which holds the key, then moves everything out of it using rebalancer code.
+// Returns number of items which were moved, expired and failed
+func TestMoveKey(key string) (int, int, int) {
+
+	global_op_mutex.Lock()
+	defer global_op_mutex.Unlock()
+
+	for _, kvs := range kvstores {
+		kvs.mu.RLock()
+		item := getStoredItemUnsafe(kvs, key, false)
+		kvs.mu.RUnlock()
+
+		if item != nil {
+			class := item.TestLockSlab()
+			return ___domove(class, []int{int(item.GetSlabNo())})
+		}
+	}
+	return 0, 0, 0
+}
