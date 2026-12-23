@@ -58,7 +58,24 @@ func newInstance(t *testing.T) bool {
 	out, err := cmd.CombinedOutput()
 
 	if err != nil {
-		t.Fatalf("%s\nFAILED: %v", out, err)
+		var testLines []string
+		for _, line := range strings.Split(string(out), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if file, rest, ok := strings.Cut(trimmed, ":"); ok && strings.HasSuffix(file, "_test.go") {
+				testLines = append(testLines, trimmed)
+				if os.Getenv("GITHUB_ACTIONS") == "true" {
+					if lineNo, msg, ok := strings.Cut(rest, ":"); ok {
+						fmt.Printf("::error file=go/tests/%s,line=%s::%s: %s\n",
+							file, lineNo, t.Name(), strings.TrimSpace(msg))
+					}
+				}
+			}
+		}
+		if len(testLines) > 0 {
+			t.Fatalf("%s\nFAILED (%s): %v\n%s",
+				out, t.Name(), err, strings.Join(testLines, "\n"))
+		}
+		t.Fatalf("%s\nFAILED (%s): %v", out, t.Name(), err)
 	}
 
 	// test passed, so show only its own messages, without server output
