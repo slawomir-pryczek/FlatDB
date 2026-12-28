@@ -1,6 +1,7 @@
 package handler_socket2
 
 import (
+	"FlatDB/tools/strappend"
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
@@ -16,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs"
+	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs3"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/compress"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/config"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/hscommon"
@@ -451,7 +452,7 @@ func serveSocket(conn *net.TCPConn, handler handlerFunc) {
 
 		_sent_bytes := int(response_len)
 		if !skip_response_sent {
-			_sent_bytes = sendBack(conn_ex, params, response, int(took), guid, sharedmem[:0])
+			_sent_bytes = sendBack(conn_ex, params, response, int(took), guid)
 		}
 
 		// ##############################################################################
@@ -470,83 +471,59 @@ func serveSocket(conn *net.TCPConn, handler handlerFunc) {
 
 }
 
-func sendBack(conn_ex conninfo, params *HSParams, data []byte, took int, guid []byte, sharedmem []byte) int {
+func sendBack(conn_ex conninfo, params *HSParams, data []byte, took int, guid []byte) int {
 
 	conn := conn_ex.conn
 
-	buffer := bytes.NewBuffer(sharedmem)
-	/*h := sha1.New()
-	h.Write([]byte(data))
-	fingerprint := fmt.Sprintf("%x", h.Sum(nil))
-	resp += "Fingerprint: " + fingerprint + "\r\n"
-	*/
-
-	buffer.WriteString(fmt.Sprintf("Request 200 OK\r\nServer: %s\r\nContent-Type: text/html\r\nTook:%dµs\r\nGUID:%s\r\n",
-		version, took, guid))
-	for _, v := range params.additional_resp_headers {
-		buffer.WriteString(v)
-	}
-
+	// compress if needed, body = what we're really sending
+	body := data
+	encoding := ""
 	if conn_ex.compression_threshold > 0 && len(data) > conn_ex.compression_threshold {
 
-		// standard gzip compression, if we don't have multipart option enabled
 		if conn_ex.comp == nil {
-			compressed := compress.CompressSimple(data, params.GetAllocator())
-			buffer.WriteString("Content-Length: " + strconv.Itoa(len(compressed)) + "\r\n")
-			buffer.WriteString("Content-Encoding: gzip / " + strconv.Itoa(len(data)) + "\r\n\r\n")
-
-			blen := buffer.Len()
-			dlen := len(compressed)
-			if (blen + dlen + 10) < buffer.Cap() {
-				buffer.Write(compressed)
-				conn.Write(buffer.Bytes())
-			} else {
-				conn.Write(buffer.Bytes())
-				conn.Write(compressed)
+			// standard gzip compression, if we don't have multipart option enabled
+			body = compress.CompressSimple(data, params.GetAllocator())
+			encoding = "gzip"
+		} else {
+			// multipart compression using framework goes here
+			out_buffer := params.Allocate(len(data))
+			out_buffer = compressor_flate.Compress(data, out_buffer[0:cap(out_buffer)])
+			if out_buffer != nil {
+				body = out_buffer
+				encoding = conn_ex.comp.GetID()
 			}
-			return dlen
-		}
-
-		// multipart compression using framework goes here
-		out_buffer := params.Allocate(len(data))
-		out_buffer = compressor_flate.Compress(data, out_buffer[0:cap(out_buffer)])
-		if out_buffer != nil {
-			compressor_id := conn_ex.comp.GetID()
-			buffer.WriteString("Content-Length: " + strconv.Itoa(len(out_buffer)) + "\r\n")
-			buffer.WriteString("Content-Encoding: " + compressor_id + " / " + strconv.Itoa(len(data)) + "\r\n\r\n")
-			conn.Write(buffer.Bytes())
-			conn.Write(out_buffer)
-			return len(out_buffer)
 		}
 	}
 
-	buffer.WriteString("Content-Length: " + strconv.Itoa(len(data)) + "\r\n\r\n")
+	// build the header, if it's not enough append will move it to heap
+	header := strappend.StrAppend(params.Allocate(1024))
+	header = header.S("Request 200 OK\r\nServer: " + version + "\r\nContent-Type: text/html\r\n").
+		S("Took:").I(took).S("µs\r\n").
+		S("GUID:").B(guid).S("\r\n")
+	for _, v := range params.additional_resp_headers {
+		header = header.S(v)
+	}
+	header = header.S("Content-Length: ").I(len(body)).S("\r\n")
 
-	blen := buffer.Len()
-	dlen := len(data)
-	if (blen + dlen + 10) < buffer.Cap() {
-		buffer.Write(data)
-		conn.Write(buffer.Bytes())
+	// support content-encoding, for compression
+	if encoding != "" {
+		header = header.S("Content-Encoding: ").S(encoding).S(" / ").I(len(data)).S("\r\n")
+	}
+	header = header.S("\r\n")
+
+	if len(body) < 1024*32 {
+		// small response, send everything with a single write
+		buffer := params.Allocate(len(header) + len(body))
+		buffer = append(buffer, header...)
+		buffer = append(buffer, body...)
+		conn.Write(buffer)
 	} else {
-		conn.Write(buffer.Bytes())
-		conn.Write([]byte(data))
+		conn.Write(header)
+		conn.Write(body)
 	}
 
-	return dlen
-
+	return len(body)
 }
-
-/*
-func main() {
-
-	//http://www.ajanicij.info/content/websocket-tutorial-go
-	//http://www.w3.org/Protocols/rfc2616/rfc2616-sec4.html#sec4.4
-	//http://greenbytes.de/tech/webdav/draft-ietf-httpbis-p1-messaging-16.html#rfc.section.3.3
-
-	fmt.Print("Handler socket service / Mini HTTP implementation")
-
-}
-*/
 
 /* PHP functions for GO */
 func explode(delimiter string, str string) []string {
@@ -607,7 +584,7 @@ func handlerServerStatus(data *HSParams) string {
 	}
 
 	// byteslabs status
-	header, content := byteslabs.GetStatus()
+	header, content := byteslabs3.GetStatus()
 	status_additional += "<div class='container'><h1>" + header + "</h1>" + content + "</div>"
 	// <<
 

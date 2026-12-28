@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"compress/flate"
 	"fmt"
+	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs3"
 	"sync"
-
-	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs"
 )
 
 const max_compressors = 20
@@ -28,7 +27,7 @@ func init() {
 	}
 }
 
-func CompressSimple(data []byte, alloc *byteslabs.Allocator) []byte {
+func CompressSimple(data []byte, alloc *byteslabs3.Allocator) []byte {
 
 	mu.Lock()
 	var writer *flate.Writer = nil
@@ -47,7 +46,8 @@ func CompressSimple(data []byte, alloc *byteslabs.Allocator) []byte {
 	_d_len := len(data)
 	_d_len = int(float32(_d_len) / 1.3)
 
-	b := bytes.NewBuffer(alloc.Allocate(_d_len))
+	tmp, _ := alloc.Allocate(_d_len)
+	b := bytes.NewBuffer(tmp)
 	writer.Reset(b)
 	writer.Write(data)
 	writer.Close()

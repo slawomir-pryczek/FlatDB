@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs"
+	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs3"
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/compress"
 	"sort"
 	"time"
@@ -64,7 +65,7 @@ func (this *Sync_task) addPacket(buffer []byte) {
 		return
 	}
 
-	allocator := byteslabs.MakeAllocator()
+	allocator := byteslabs3.MakeAllocator()
 	data := compress.CompressSimple(buffer, allocator)
 
 	ret := make([]byte, len(data)+4)

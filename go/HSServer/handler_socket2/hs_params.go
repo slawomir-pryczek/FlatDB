@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs"
+	"github.com/slawomir-pryczek/HSServer/handler_socket2/byteslabs3"
 )
 
 type HSParams struct {
@@ -16,7 +16,7 @@ type HSParams struct {
 
 	additional_resp_headers []string
 
-	allocator *byteslabs.Allocator
+	allocator *byteslabs3.Allocator
 }
 
 func CreateHSParams() *HSParams {
@@ -251,10 +251,10 @@ func (p *HSParams) FastReturnB(set []byte) {
 	}
 
 	if p.allocator == nil {
-		p.allocator = byteslabs.MakeAllocator()
+		p.allocator = byteslabs3.MakeAllocator()
 	}
 
-	b := p.allocator.Allocate(len(set))
+	b, _ := p.allocator.Allocate(len(set))
 	b = b[0:cap(b):cap(b)]
 	copy(b, set)
 	p.fastreturn = b
@@ -263,25 +263,29 @@ func (p *HSParams) FastReturnB(set []byte) {
 func (p *HSParams) FastReturnS(set string) {
 
 	if p.allocator == nil {
-		p.allocator = byteslabs.MakeAllocator()
+		p.allocator = byteslabs3.MakeAllocator()
 	}
-	buff := bytes.NewBuffer(p.allocator.Allocate(len(set)))
+
+	_b, _ := p.allocator.Allocate(len(set))
+	buff := bytes.NewBuffer(_b)
 	buff.WriteString(set)
 	p.fastreturn = buff.Bytes()
 }
 
-func (p *HSParams) GetAllocator() *byteslabs.Allocator {
+func (p *HSParams) GetAllocator() *byteslabs3.Allocator {
 	if p.allocator == nil {
-		p.allocator = byteslabs.MakeAllocator()
+		p.allocator = byteslabs3.MakeAllocator()
 	}
 	return p.allocator
 }
 
 func (p *HSParams) Allocate(size int) []byte {
 	if p.allocator == nil {
-		p.allocator = byteslabs.MakeAllocator()
+		p.allocator = byteslabs3.MakeAllocator()
 	}
-	return p.allocator.Allocate(size)
+
+	ret, _ := p.allocator.Allocate(size)
+	return ret
 }
 
 func (p *HSParams) Cleanup() {
