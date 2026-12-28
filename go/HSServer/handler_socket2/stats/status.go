@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/slawomir-pryczek/HSServer/handler_socket2/hscommon"
@@ -108,22 +109,29 @@ func GetStatus(available_actions []string, uptime int) map[string]string {
 
 	// #########################################################################
 	//	Thread states
-	_threads_states := ""
+	// copy connections, so we don't allocate or format anything under the lock
+	stats_mutex.Lock()
+	conn_count := len(status_connections)
+	stats_mutex.Unlock()
+
+	connections := make([]Connection, 0, conn_count+64) // some space for new connections
 	stats_mutex.Lock()
 	for _, conn_data := range status_connections {
-		_threads_states += conn_data.status[0:1] + " "
+		connections = append(connections, *conn_data)
 	}
 	stats_mutex.Unlock()
-	ret["_threads_states"] = _threads_states
+
+	var _threads_states strings.Builder
+	for _, conn_data := range connections {
+		_threads_states.WriteString(conn_data.status[0:1] + " ")
+	}
+	ret["_threads_states"] = _threads_states.String()
 	// <<
 
 	// Connections
 	now := time.Now().UnixNano()
-	status_items := make([]hscommon.ScoredItems, len(status_connections))
-	i := 0
-
-	stats_mutex.Lock()
-	for conn_id, conn_data := range status_connections {
+	status_items := make([]hscommon.ScoredItems, len(connections))
+	for i, conn_data := range connections {
 
 		var took float64 = -1
 		var took_str = ""
@@ -159,23 +167,21 @@ func GetStatus(available_actions []string, uptime int) map[string]string {
 			_conn_data = "<span>" + _conn_data + "</span>"
 		}
 		_tmp := fmt.Sprintf("<span>#%d</span> - <span>[%s]</span> <span>%s</span> - <span>%s</span> %s <span>%s</span>",
-			conn_id, conn_data.status, took_str,
+			conn_data.id, conn_data.status, took_str,
 			conn_data.action, _conn_data, conn_data.comment)
 		_tmp = "<div class='thread_list'>" + _tmp + "</div>"
 
 		status_items[i].Item = _tmp
-		status_items[i].Score = int64(conn_id)
-		i++
+		status_items[i].Score = int64(conn_data.id)
 	}
-	stats_mutex.Unlock()
 
 	sort.Sort(hscommon.SIArr(status_items))
 
-	threadlist := ""
+	var threadlist strings.Builder
 	for _, v := range status_items {
-		threadlist += v.Item
+		threadlist.WriteString(v.Item)
 	}
-	ret["threadlist"] = threadlist
+	ret["threadlist"] = threadlist.String()
 	// <<
 
 	// per second averages
