@@ -301,6 +301,32 @@ func Store(data []byte, expires uint32) *StoredItem {
 	return nil
 }
 
+func (this *StoredItem) GetUsingLease(getBuffer func(int) []byte) ([]byte, func()) {
+
+	slab_class := getSlabClass(int(this.slab_class_no))
+	slabs := *(slab_class.slabsptr.Load())
+	if int(this.slab_no) >= len(slabs) {
+		return nil, nil
+	}
+	slab := slabs[this.slab_no]
+
+	chunk := slab.GetChunkForReadC(this.chunk_no, this.CAS)
+	if chunk == nil {
+		return nil, nil
+	}
+
+	val := chunk.ReadValue()
+	if len(val) < 4096 {
+		buffer := getBuffer(len(val))
+		copy(buffer[0:len(val)], val)
+		chunk.Release()
+
+		return buffer[0:len(val)], func() {}
+	}
+	
+	return val, chunk.Release
+}
+
 func (this *StoredItem) GetUsingBuffer(getBuffer func(int) []byte) []byte {
 
 	slab_class := getSlabClass(int(this.slab_class_no))

@@ -1,6 +1,7 @@
 package handler_socket2
 
 import (
+	"FlatDB/tools"
 	"FlatDB/tools/strappend"
 	"bytes"
 	"compress/flate"
@@ -244,6 +245,7 @@ func serveSocket(conn *net.TCPConn, handler handlerFunc) {
 		}
 	}
 
+	write_deadline := tools.NowLow()
 	retry_no_data := 0
 	params := CreateHSParams()
 	for {
@@ -452,7 +454,21 @@ func serveSocket(conn *net.TCPConn, handler handlerFunc) {
 
 		_sent_bytes := int(response_len)
 		if !skip_response_sent {
-			_sent_bytes = sendBack(conn_ex, params, response, int(took), guid)
+
+			// setting the deadline is slow, so do it only if there's less than write_timeout left.
+			// This way the client always has between 1x and 1.5x of write_timeout
+			if now := tools.NowLow(); write_deadline.Sub(now) < tools.WriteTimeout {
+				write_deadline = now.Add(tools.WriteTimeout + tools.WriteTimeout/2)
+				conn.SetWriteDeadline(write_deadline)
+			}
+
+			var err error
+			_sent_bytes, err = sendBack(conn_ex, params, response, int(took), guid)
+			if err != nil {
+				// client could receive just part of the response, so we can't use this connection anymore
+				newconn.Close(fmt.Sprintf("Write error: %s", err), true)
+				break
+			}
 		}
 
 		// ##############################################################################
@@ -471,7 +487,7 @@ func serveSocket(conn *net.TCPConn, handler handlerFunc) {
 
 }
 
-func sendBack(conn_ex conninfo, params *HSParams, data []byte, took int, guid []byte) int {
+func sendBack(conn_ex conninfo, params *HSParams, data []byte, took int, guid []byte) (int, error) {
 
 	conn := conn_ex.conn
 
@@ -511,18 +527,20 @@ func sendBack(conn_ex conninfo, params *HSParams, data []byte, took int, guid []
 	}
 	header = header.S("\r\n")
 
-	if len(body) < 1024*32 {
+	var err error
+	if len(body) < tools.SendCopyLimit {
 		// small response, send everything with a single write
 		buffer := params.Allocate(len(header) + len(body))
 		buffer = append(buffer, header...)
 		buffer = append(buffer, body...)
-		conn.Write(buffer)
+		_, err = conn.Write(buffer)
 	} else {
-		conn.Write(header)
-		conn.Write(body)
+		// header and body in a single system call, without copying
+		buffers := net.Buffers{header, body}
+		_, err = buffers.WriteTo(conn)
 	}
 
-	return len(body)
+	return len(body), err
 }
 
 /* PHP functions for GO */

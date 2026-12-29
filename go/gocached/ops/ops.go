@@ -248,6 +248,30 @@ func OpGetKey(key string, getBuffer func(int) []byte) []byte {
 	return ret
 }
 
+// OpGetKeyLease is like OpGetKey, but large values are not copied. If the item exists, returned function has to be
+// called once, after the value is sent. See slab.GetUsingLease
+func OpGetKeyLease(key string, getBuffer func(int) []byte) ([]byte, func()) {
+
+	var ret []byte = nil
+	var release func() = nil
+
+	kvs := kvstores[tools.PickShard(key, len(kvstores))]
+	kvs.mu.RLock()
+	item := getStoredItemUnsafe(kvs, key, false)
+	if item != nil {
+		ret, release = item.GetUsingLease(getBuffer)
+	}
+	kvs.mu.RUnlock()
+
+	if ret != nil {
+		atomic.AddUint64(&kvs.stat_atomic_get_hit, 1)
+	} else {
+		atomic.AddUint64(&kvs.stat_atomic_get_nohit, 1)
+	}
+
+	return ret, release
+}
+
 func OpAddKey(key string, data []byte, expires uint32) bool {
 
 	kvs_num := tools.PickShard(key, len(kvstores))

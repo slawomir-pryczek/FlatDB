@@ -100,7 +100,7 @@ func (this *HandleStore) HandleAction(action string, data *handler_socket2.HSPar
 	if action == "mc-get" {
 
 		k := data.GetParam("k", "")
-		ret := ops.OpGetKey(k, func(size int) []byte {
+		ret, release := ops.OpGetKeyLease(k, func(size int) []byte {
 			if size < 256 {
 				return make([]byte, 0, size)
 			}
@@ -111,6 +111,8 @@ func (this *HandleStore) HandleAction(action string, data *handler_socket2.HSPar
 			data.SetRespHeader("mc-error", "1")
 			return ""
 		}
+
+		data.OnCleanup(release)
 		data.FastReturnBNocopy(ret)
 		return ""
 	}

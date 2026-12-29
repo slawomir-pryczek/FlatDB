@@ -9,6 +9,7 @@ type chunk struct {
 	chunk_memory []byte
 	slab_ptr     *slab
 	read_locked  bool
+	chunk_id     uint16
 }
 
 func (this *slab) GetChunkForReadC(chunk_id uint16, with_cas uint32) *chunk {
@@ -68,7 +69,7 @@ func (this *slab) GetChunkForRead(chunk_id uint16) *chunk {
 	// ok, we can read this item! Increase read locks held
 	binary.LittleEndian.PutUint32(_mem_rl, rlocks+1)
 	this.mu.Unlock()
-	return &chunk{memory, this, true}
+	return &chunk{memory, this, true, chunk_id}
 }
 
 func (this *chunk) Release() {
@@ -87,6 +88,10 @@ func (this *chunk) Release() {
 		_tmp := memory[CHUNK_POS_READ_LOCKS : CHUNK_POS_READ_LOCKS+4]
 		_read_lck := binary.LittleEndian.Uint32(_tmp) - 1
 		binary.LittleEndian.PutUint32(_tmp, _read_lck)
+
+		if _read_lck == 0 && memory[CHUNK_POS_STATE] == STATE_SCHEDULED_FOR_DELETION {
+			this.slab_ptr.CollectChunkUnsafe(this.chunk_id)
+		}
 	}
 
 	this.slab_ptr.mu.Unlock()
@@ -99,7 +104,9 @@ func (this *chunk) ReadValue() []byte {
 	}
 
 	datasize := int(binary.LittleEndian.Uint32(this.chunk_memory[CHUNK_POS_DATASIZE : CHUNK_POS_DATASIZE+4]))
-	return this.chunk_memory[CHUNK_POS_USERDATA : CHUNK_POS_USERDATA+datasize]
+	end := CHUNK_POS_USERDATA + datasize
+
+	return this.chunk_memory[CHUNK_POS_USERDATA:end:end]
 }
 
 func (this *slab) ReadValueUnsafeC(chunk_id uint16, with_cas uint32) []byte {
@@ -137,5 +144,6 @@ func (this *slab) ReadValueUnsafeC(chunk_id uint16, with_cas uint32) []byte {
 	}
 
 	datasize := int(binary.LittleEndian.Uint32(memory[CHUNK_POS_DATASIZE : CHUNK_POS_DATASIZE+4]))
-	return memory[CHUNK_POS_USERDATA : CHUNK_POS_USERDATA+datasize]
+	end := CHUNK_POS_USERDATA + datasize
+	return memory[CHUNK_POS_USERDATA:end:end]
 }

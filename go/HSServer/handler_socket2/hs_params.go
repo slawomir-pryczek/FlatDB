@@ -16,7 +16,8 @@ type HSParams struct {
 
 	additional_resp_headers []string
 
-	allocator *byteslabs3.Allocator
+	allocator  *byteslabs3.Allocator
+	on_cleanup func()
 }
 
 func CreateHSParams() *HSParams {
@@ -288,7 +289,19 @@ func (p *HSParams) Allocate(size int) []byte {
 	return ret
 }
 
+func (p *HSParams) OnCleanup(f func()) {
+	if p.on_cleanup != nil {
+		panic("OnCleanup is already set")
+	}
+	p.on_cleanup = f
+}
+
 func (p *HSParams) Cleanup() {
+	if p.on_cleanup != nil {
+		p.on_cleanup()
+		p.on_cleanup = nil
+	}
+
 	if p.allocator != nil {
 		p.allocator.Release()
 		p.allocator = nil
